@@ -11,9 +11,12 @@ export 'src/core/offline_sync_engine.dart';
 
 // Models
 export 'src/models/conflict_strategy.dart';
+export 'src/models/failure_reason.dart';
 export 'src/models/http_method.dart';
+export 'src/models/sync_file_ref.dart';
 export 'src/models/sync_job.dart';
 export 'src/models/sync_job_status.dart';
+export 'src/models/sync_payload_format.dart';
 export 'src/models/sync_response.dart';
 
 // Repository contracts
@@ -23,9 +26,15 @@ export 'src/repository/queue_repository_impl.dart';
 // Storage providers
 export 'src/storage/file_storage_provider.dart';
 export 'src/storage/in_memory_storage_provider.dart';
+// Isar uses 64-bit int literals that JavaScript can't represent.
+// On web we substitute a stub that throws if instantiated.
+export 'src/storage/isar_storage_provider.dart'
+    if (dart.library.html) 'src/storage/isar_storage_provider_stub.dart';
 export 'src/storage/storage_provider.dart';
 
 // Sync internals exposed for advanced use
+export 'src/sync/auth_refresher.dart';
+export 'src/sync/retry_classifier.dart';
 export 'src/sync/retry_policy.dart';
 export 'src/sync/sync_manager.dart';
 

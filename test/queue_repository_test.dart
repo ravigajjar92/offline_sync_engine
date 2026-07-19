@@ -35,10 +35,10 @@ void main() {
       endpoint: '/orders',
       payload: const {},
     );
-    final updated = job.copyWith(status: SyncJobStatus.success);
+    final updated = job.copyWith(status: SyncJobStatus.completed);
     await repo.update(updated);
     final reloaded = await storage.getJob(job.id);
-    expect(reloaded!.status, SyncJobStatus.success);
+    expect(reloaded!.status, SyncJobStatus.completed);
   });
 
   test('remove drops the job', () async {

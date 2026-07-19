@@ -72,3 +72,28 @@ final class ConflictDetected extends SyncEvent {
 final class ConnectivityRestored extends SyncEvent {}
 
 final class ConnectivityLost extends SyncEvent {}
+
+/// Emitted when `retryFailed(...)` re-arms one or more failed jobs.
+/// Useful for activity-log surfaces ("Recoverable failure detected — moved 5
+/// jobs back to pending").
+final class FailedJobsRequeued extends SyncEvent {
+  final int count;
+  FailedJobsRequeued(this.count);
+}
+
+/// A job whose status was changed to [SyncJobStatus.paused] /
+/// [SyncJobStatus.cancelled] via the per-job APIs.
+final class JobPaused extends SyncEvent {
+  final SyncJob job;
+  JobPaused(this.job);
+}
+
+final class JobResumed extends SyncEvent {
+  final SyncJob job;
+  JobResumed(this.job);
+}
+
+final class JobCancelled extends SyncEvent {
+  final SyncJob job;
+  JobCancelled(this.job);
+}

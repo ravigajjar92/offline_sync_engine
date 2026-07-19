@@ -1,4 +1,7 @@
 include: package:flutter_lints/flutter.yaml
 
-# Additional information about this file can be found at
-# https://dart.dev/guides/language/analysis-options
+analyzer:
+  exclude:
+    # Generated Isar code uses experimental APIs that the analyzer warns
+    # about. We can't modify the generated file, so exclude it from analysis.
+    - lib/src/storage/*.g.dart

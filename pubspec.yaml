@@ -17,13 +17,19 @@ dependencies:
     sdk: flutter
   connectivity_plus: ^6.0.5
   http: ^1.2.2
+  http_parser: ^4.0.2
+  crypto: ^3.0.5
   uuid: ^4.5.1
   meta: ^1.15.0
+  isar: ^3.1.0+1
+  isar_flutter_libs: ^3.1.0+1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
   mocktail: ^1.0.4
+  isar_generator: ^3.1.0+1
+  build_runner: ^2.4.0
 
 flutter:

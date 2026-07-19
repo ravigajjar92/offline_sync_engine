@@ -1,0 +1,9 @@
+targets:
+  $default:
+    builders:
+      isar_generator:isar_generator:
+        # Only process the package's own collection schema. Avoids the
+        # build_runner reaching into example/ symlinks and other irrelevant
+        # files where it tries (and fails) to resolve unrelated annotations.
+        generate_for:
+          - lib/src/storage/isar_sync_job.dart

@@ -29,10 +29,10 @@ void main() {
     });
 
     test('copyWith preserves id and createdAt', () {
-      final mutated = reference.copyWith(status: SyncJobStatus.success);
+      final mutated = reference.copyWith(status: SyncJobStatus.completed);
       expect(mutated.id, reference.id);
       expect(mutated.createdAt, reference.createdAt);
-      expect(mutated.status, SyncJobStatus.success);
+      expect(mutated.status, SyncJobStatus.completed);
     });
 
     test('clearError removes lastError', () {
@@ -41,7 +41,7 @@ void main() {
     });
 
     test('equality is by id', () {
-      final twin = reference.copyWith(status: SyncJobStatus.success);
+      final twin = reference.copyWith(status: SyncJobStatus.completed);
       expect(twin, reference);
       expect(twin.hashCode, reference.hashCode);
     });

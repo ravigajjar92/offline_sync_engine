@@ -39,7 +39,7 @@ void main() {
     await OfflineSync.sync();
 
     final all = await OfflineSync.allJobs();
-    expect(all.first.status, SyncJobStatus.success);
+    expect(all.first.status, SyncJobStatus.completed);
   });
 
   test('pendingJobs returns only pending', () async {

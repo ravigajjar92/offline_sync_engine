@@ -1,4 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:meta/meta.dart';
+
+import 'failure_reason.dart';
 
 /// Outcome of a single [SyncApiClient.execute] call.
 ///
@@ -20,30 +24,43 @@ class SyncResponse {
   /// Error message — populated for non-success outcomes.
   final String? error;
 
+  /// Classification of the failure. Transports should populate this on
+  /// `failure` outcomes so the engine can route the job to the right
+  /// retry path (or skip retries entirely for non-transient failures).
+  final FailureReason? failureReason;
+
+  final Uint8List? bodyBytes;
+
   const SyncResponse._({
     required this.status,
     this.statusCode,
     this.body,
     this.serverState,
     this.error,
+    this.failureReason,
+    this.bodyBytes,
   });
 
-  const SyncResponse.success({int? statusCode, Object? body})
+  const SyncResponse.success(
+      {int? statusCode, Object? body, Uint8List? bodyBytes})
       : this._(
           status: SyncResponseStatus.success,
           statusCode: statusCode,
           body: body,
+          bodyBytes: bodyBytes,
         );
 
   const SyncResponse.failure({
     required String error,
     int? statusCode,
     Object? body,
+    FailureReason? failureReason,
   }) : this._(
           status: SyncResponseStatus.failure,
           error: error,
           statusCode: statusCode,
           body: body,
+          failureReason: failureReason,
         );
 
   const SyncResponse.conflict({
@@ -60,7 +77,9 @@ class SyncResponse {
         );
 
   bool get isSuccess => status == SyncResponseStatus.success;
+
   bool get isFailure => status == SyncResponseStatus.failure;
+
   bool get isConflict => status == SyncResponseStatus.conflict;
 
   @override

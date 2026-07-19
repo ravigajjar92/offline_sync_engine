@@ -1,5 +1,6 @@
 import '../models/http_method.dart';
 import '../models/sync_job.dart';
+import '../models/sync_payload_format.dart';
 
 /// Application-facing queue contract.
 ///
@@ -14,6 +15,7 @@ abstract class QueueRepository {
     required String endpoint,
     required Map<String, dynamic> payload,
     Map<String, String>? headers,
+    SyncPayloadFormat format = SyncPayloadFormat.json,
   });
 
   /// Persist mutations to an existing job (status change, retry++, etc.).

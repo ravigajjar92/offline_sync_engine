@@ -2,8 +2,10 @@ import 'dart:async';
 
 import '../events/sync_event.dart';
 import '../exceptions/sync_exception.dart';
+import '../models/failure_reason.dart';
 import '../models/http_method.dart';
 import '../models/sync_job.dart';
+import '../models/sync_payload_format.dart';
 import '../network/connectivity_monitor.dart';
 import '../network/sync_api_client.dart';
 import '../storage/in_memory_storage_provider.dart';
@@ -71,16 +73,40 @@ class OfflineSync {
     required String endpoint,
     Map<String, dynamic>? payload,
     Map<String, String>? headers,
+    SyncPayloadFormat format = SyncPayloadFormat.json,
   }) =>
       instance.enqueue(
         method: method,
         endpoint: endpoint,
         payload: payload,
         headers: headers,
+        format: format,
       );
 
   /// Trigger queue processing manually. No-op if already syncing or paused.
   static Future<void> sync() => instance.sync();
+
+  /// Re-arm failed jobs and trigger a sync. By default every failed job is
+  /// reset; pass [onlyReasons] to filter (e.g. only network-failed jobs after
+  /// a connectivity transition).
+  static Future<int> retryFailed({
+    bool resetRetryCount = true,
+    Set<FailureReason>? onlyReasons,
+  }) =>
+      instance.retryFailed(
+        resetRetryCount: resetRetryCount,
+        onlyReasons: onlyReasons,
+      );
+
+  /// Suspend a single queued job until [resumeJob] is called.
+  static Future<void> pauseJob(String jobId) => instance.pauseJob(jobId);
+
+  /// Re-arm a previously-paused job.
+  static Future<void> resumeJob(String jobId) => instance.resumeJob(jobId);
+
+  /// Mark a queued job as cancelled. It stays in the queue (for
+  /// auditability) but never runs.
+  static Future<void> cancelJob(String jobId) => instance.cancelJob(jobId);
 
   /// Drop a single job by id.
   static Future<void> remove(String jobId) => instance.remove(jobId);

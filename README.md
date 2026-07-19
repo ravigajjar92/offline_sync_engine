@@ -210,10 +210,63 @@ and a `JobFailed(willRetry: false)` event is emitted.
 
 ### Bundled
 
-| Provider                  | Persistent | Web  | Use case                             |
-| ------------------------- | ---------- | ---- | ------------------------------------ |
-| `InMemoryStorageProvider` | no         | yes  | tests, ephemeral demos               |
-| `FileStorageProvider`     | yes        | no   | mobile / desktop production default  |
+| Provider                  | Persistent | Web  | Use case                                              |
+| ------------------------- | ---------- | ---- | ----------------------------------------------------- |
+| `IsarStorageProvider`     | yes (DB)   | no   | **Recommended production default.** Real DB, indexed `getJobsByStatus`. |
+| `FileStorageProvider`     | yes (JSON) | no   | Zero-dep alternative when you can't ship Isar.        |
+| `InMemoryStorageProvider` | no         | yes  | Tests, web fallback, ephemeral demos.                 |
+
+#### IsarStorageProvider
+
+```dart
+import 'package:path_provider/path_provider.dart';
+import 'package:offline_sync_engine/offline_sync_engine.dart';
+
+final docs = await getApplicationDocumentsDirectory();
+await OfflineSync.initialize(
+  storage: IsarStorageProvider(directory: docs.path),
+  apiClient: ...,
+  config: ...,
+);
+```
+
+Notes:
+
+* **No codegen required from consumers.** The package ships the generated
+  collection schema; you don't run `build_runner`.
+* Adds `isar_flutter_libs` to your app — that brings native Isar binaries
+  for Android, iOS, macOS, Windows, and Linux. Bundle-size impact is
+  comparable to any local database (sqflite, Hive).
+* Web is unsupported — guard with `kIsWeb` and fall back to
+  `InMemoryStorageProvider`:
+
+  ```dart
+  storage: kIsWeb
+    ? InMemoryStorageProvider()
+    : IsarStorageProvider(directory: docs.path),
+  ```
+
+* **Android note (AGP 8+):** `isar_flutter_libs 3.1.0+1` predates AGP 8's
+  required `namespace` field. If your Android build fails with
+  *"Namespace not specified... in `isar_flutter_libs/android/build.gradle`"*,
+  add this to your app's `android/build.gradle.kts`:
+
+  ```kotlin
+  subprojects {
+      pluginManager.withPlugin("com.android.library") {
+          if (project.name == "isar_flutter_libs") {
+              extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
+                  if (namespace == null) {
+                      namespace = "dev.isar.isar_flutter_libs"
+                  }
+              }
+          }
+      }
+  }
+  ```
+
+  (Or the Groovy equivalent in `build.gradle`.) The example app in this repo
+  already includes this snippet.
 
 ### Swap in another database
 

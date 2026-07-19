@@ -1,6 +1,7 @@
 import '../models/http_method.dart';
 import '../models/sync_job.dart';
 import '../models/sync_job_status.dart';
+import '../models/sync_payload_format.dart';
 import '../storage/storage_provider.dart';
 import '../utils/id_generator.dart';
 import 'queue_repository.dart';
@@ -29,6 +30,7 @@ class QueueRepositoryImpl implements QueueRepository {
     required String endpoint,
     required Map<String, dynamic> payload,
     Map<String, String>? headers,
+    SyncPayloadFormat format = SyncPayloadFormat.json,
   }) async {
     final now = _clock();
     final job = SyncJob(
@@ -40,6 +42,7 @@ class QueueRepositoryImpl implements QueueRepository {
       createdAt: now,
       updatedAt: now,
       status: SyncJobStatus.pending,
+      format: format,
     );
     await _storage.saveJob(job);
     return job;

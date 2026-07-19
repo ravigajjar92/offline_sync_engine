@@ -1,26 +1,43 @@
 /// Lifecycle state of a [SyncJob] inside the queue.
 enum SyncJobStatus {
-  /// Waiting to be processed.
+  /// Waiting to be processed for the first time.
   pending,
 
   /// Currently being executed by the [SyncManager].
   processing,
 
-  /// Completed successfully.
-  success,
+  /// Failed at least once; queued for another attempt.
+  retrying,
 
-  /// Exhausted all retries.
+  /// Successfully delivered to the server.
+  completed,
+
+  /// Exhausted all retries (or hit a non-retryable failure reason).
   failed,
 
+  /// Suspended by `OfflineSync.pauseJob(id)`. Won't be picked up by the
+  /// sync loop until `OfflineSync.resumeJob(id)` is called.
+  paused,
+
   /// Server reported a conflict; awaits resolution.
-  conflict;
+  conflict,
 
-  bool get isTerminal => this == success || this == failed;
-  bool get isRetryable => this == pending || this == conflict;
+  /// Explicitly cancelled by the application. Kept in the queue for
+  /// auditability but never executed.
+  cancelled;
 
-  static SyncJobStatus fromName(String value) =>
-      SyncJobStatus.values.firstWhere(
-        (s) => s.name == value,
-        orElse: () => throw ArgumentError('Unknown SyncJobStatus: $value'),
-      );
+  bool get isTerminal =>
+      this == completed || this == failed || this == cancelled;
+  bool get isQueued =>
+      this == pending || this == retrying || this == conflict;
+  bool get isActive => this == pending || this == retrying;
+
+  static SyncJobStatus fromName(String value) {
+    // Backwards-compat: older persisted queues may still hold `success`.
+    if (value == 'success') return SyncJobStatus.completed;
+    return SyncJobStatus.values.firstWhere(
+      (s) => s.name == value,
+      orElse: () => throw ArgumentError('Unknown SyncJobStatus: $value'),
+    );
+  }
 }

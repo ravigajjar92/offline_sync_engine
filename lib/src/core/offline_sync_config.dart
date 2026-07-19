@@ -1,6 +1,8 @@
 import 'package:meta/meta.dart';
 
 import '../models/conflict_strategy.dart';
+import '../sync/auth_refresher.dart';
+import '../sync/retry_classifier.dart';
 
 /// Tunable behavior of the offline sync engine.
 ///
@@ -30,6 +32,22 @@ class OfflineSyncConfig {
   /// Strategy used when the server reports a conflict.
   final ConflictStrategy strategy;
 
+  /// Decides which [FailureReason]s remain eligible for automatic retry.
+  /// Defaults to [DefaultRetryClassifier].
+  final RetryClassifier retryClassifier;
+
+  /// When the device transitions offline → online, automatically retry every
+  /// failed job whose last `failureReason` was a transient connectivity issue
+  /// ([FailureReason.noConnection] or [FailureReason.timeout]). The retry
+  /// counter is reset because the cause of failure is presumed resolved.
+  final bool retryFailedOnReconnect;
+
+  /// Optional hook for refreshing credentials when a job fails with
+  /// [FailureReason.unauthorized]. If supplied and `refresh()` returns
+  /// `true`, the engine retries the same request once without counting it
+  /// against the retry budget.
+  final AuthRefresher? authRefresher;
+
   const OfflineSyncConfig({
     this.maxRetries = 5,
     this.retryDelay = const Duration(seconds: 2),
@@ -37,6 +55,9 @@ class OfflineSyncConfig {
     this.syncOnConnectivity = true,
     this.loggingEnabled = false,
     this.strategy = ConflictStrategy.lastWriteWins,
+    this.retryClassifier = const DefaultRetryClassifier(),
+    this.retryFailedOnReconnect = true,
+    this.authRefresher,
   }) : assert(maxRetries >= 0, 'maxRetries must be >= 0');
 
   OfflineSyncConfig copyWith({
@@ -46,6 +67,9 @@ class OfflineSyncConfig {
     bool? syncOnConnectivity,
     bool? loggingEnabled,
     ConflictStrategy? strategy,
+    RetryClassifier? retryClassifier,
+    bool? retryFailedOnReconnect,
+    AuthRefresher? authRefresher,
   }) {
     return OfflineSyncConfig(
       maxRetries: maxRetries ?? this.maxRetries,
@@ -54,6 +78,10 @@ class OfflineSyncConfig {
       syncOnConnectivity: syncOnConnectivity ?? this.syncOnConnectivity,
       loggingEnabled: loggingEnabled ?? this.loggingEnabled,
       strategy: strategy ?? this.strategy,
+      retryClassifier: retryClassifier ?? this.retryClassifier,
+      retryFailedOnReconnect:
+          retryFailedOnReconnect ?? this.retryFailedOnReconnect,
+      authRefresher: authRefresher ?? this.authRefresher,
     );
   }
 }

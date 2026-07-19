@@ -3,8 +3,10 @@ import 'dart:async';
 import '../events/event_bus.dart';
 import '../events/sync_event.dart';
 import '../exceptions/sync_exception.dart';
+import '../models/failure_reason.dart';
 import '../models/http_method.dart';
 import '../models/sync_job.dart';
+import '../models/sync_payload_format.dart';
 import '../network/connectivity_monitor.dart';
 import '../network/sync_api_client.dart';
 import '../repository/queue_repository.dart';
@@ -97,6 +99,7 @@ class OfflineSyncEngine {
     required String endpoint,
     Map<String, dynamic>? payload,
     Map<String, String>? headers,
+    SyncPayloadFormat format = SyncPayloadFormat.json,
   }) async {
     _ensureAlive();
     final job = await repository.enqueue(
@@ -104,6 +107,7 @@ class OfflineSyncEngine {
       endpoint: endpoint,
       payload: payload ?? const {},
       headers: headers,
+      format: format,
     );
     _bus.emit(JobQueued(job));
     logger.info('Enqueued ${job.method.wireName} ${job.endpoint} as ${job.id}');
@@ -116,6 +120,33 @@ class OfflineSyncEngine {
   Future<void> sync() {
     _ensureAlive();
     return manager.sync();
+  }
+
+  /// Re-arm failed jobs and process them. See [SyncManager.retryFailed].
+  Future<int> retryFailed({
+    bool resetRetryCount = true,
+    Set<FailureReason>? onlyReasons,
+  }) {
+    _ensureAlive();
+    return manager.retryFailed(
+      resetRetryCount: resetRetryCount,
+      onlyReasons: onlyReasons,
+    );
+  }
+
+  Future<void> pauseJob(String jobId) {
+    _ensureAlive();
+    return manager.pauseJob(jobId);
+  }
+
+  Future<void> resumeJob(String jobId) {
+    _ensureAlive();
+    return manager.resumeJob(jobId);
+  }
+
+  Future<void> cancelJob(String jobId) {
+    _ensureAlive();
+    return manager.cancelJob(jobId);
   }
 
   Future<void> remove(String jobId) {
