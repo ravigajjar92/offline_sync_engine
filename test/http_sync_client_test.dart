@@ -31,6 +31,32 @@ void main() {
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
   });
 
+  group('baseUrl path preservation', () {
+    test(
+        'a base URL with a path prefix keeps it for leading-slash endpoints '
+        '(regression: Uri.resolve used to drop /api/v1)', () async {
+      if (!networkAvailable) return _skip();
+      final client = HttpSyncClient(
+        baseUrl: Uri.parse('https://api.escuelajs.co/api/v1'),
+      );
+      try {
+        final response = await client.execute(SyncJob(
+          id: 'j',
+          endpoint: '/products?offset=0&limit=1',
+          method: HttpMethod.get,
+          payload: const {},
+          createdAt: DateTime.utc(2024),
+          updatedAt: DateTime.utc(2024),
+        ));
+        expect(response.isSuccess, isTrue,
+            reason: 'GET ${response.statusCode}: ${response.error}');
+        expect(response.body, isA<List>());
+      } finally {
+        client.close();
+      }
+    });
+  });
+
   group('JSON format (default) — jsonplaceholder.typicode.com', () {
     test('POST /posts returns 201 with echoed payload', () async {
       if (!networkAvailable) return _skip();

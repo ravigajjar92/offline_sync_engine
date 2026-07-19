@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 
 import 'core/theme.dart';
-import 'home_shell.dart';
+import 'router.dart';
 
-class CrmApp extends StatelessWidget {
-  const CrmApp({super.key});
+class SyncStoreApp extends StatelessWidget {
+  const SyncStoreApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Offline CRM',
+    return MaterialApp.router(
+      title: 'SyncStore',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      home: const HomeShell(),
+      themeMode: ThemeMode.light,
+      routerConfig: router,
     );
   }
 }

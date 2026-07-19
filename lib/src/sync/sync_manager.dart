@@ -60,7 +60,8 @@ class SyncManager {
         _connectivity = connectivity,
         _bus = bus,
         _config = config,
-        _resolver = ConflictResolver.fromStrategy(config.strategy),
+        _resolver = config.conflictResolver ??
+            ConflictResolver.fromStrategy(config.strategy),
         _retryClassifier = config.retryClassifier,
         _retryPolicy = RetryPolicy(
           baseDelay: config.retryDelay,
@@ -82,18 +83,24 @@ class SyncManager {
 
   /// Process the queue.
   ///
-  /// Re-entrant calls return immediately while another sync is in flight —
-  /// the in-flight loop will pick up jobs queued after it started, so callers
-  /// rarely need to invoke `sync()` directly.
+  /// Concurrent calls serialize on an internal mutex: a call made while a
+  /// run is in flight waits and then performs its own (usually empty, hence
+  /// free) pass. This guarantees an `enqueue` that lands in the teardown
+  /// window of a finishing run is never silently dropped — important for
+  /// chained-job patterns where a JobSucceeded listener enqueues the next
+  /// job.
+  ///
+  /// Calling `sync()` clears a previous [stop] request: `stop()` aborts the
+  /// in-flight run, and the next `sync()` (manual or automatic) starts a
+  /// fresh one. Use [pause] / [resume] for a persistent gate instead.
   Future<void> sync() async {
     if (_disposed) return;
-    if (_paused || _stopRequested) return;
-    if (_syncing) return;
+    if (_paused) return;
+    _stopRequested = false;
 
     await _syncMutex.synchronized(() async {
       if (_paused || _stopRequested || _disposed) return;
       _syncing = true;
-      _stopRequested = false;
       try {
         await _runLoop();
       } finally {
@@ -204,7 +211,10 @@ class SyncManager {
   Future<void> _runLoop() async {
     final initialQueued = await _queuedJobs();
     if (initialQueued.isEmpty) {
-      _bus.emit(SyncCompleted(processed: 0, succeeded: 0, failed: 0));
+      // Nothing to do — no SyncStarted/SyncCompleted pair. This also keeps
+      // a redundant concurrent sync() call (both callers passed the
+      // `_syncing` check before the mutex serialized them) from emitting a
+      // spurious zero-work completion event.
       return;
     }
 
@@ -249,11 +259,7 @@ class SyncManager {
   /// `conflict` is excluded; those need manual resolution before re-entering.
   Future<List<SyncJob>> _queuedJobs() async {
     final all = await _repo.findAll();
-    final live = all
-        .where((j) =>
-            j.status == SyncJobStatus.pending ||
-            j.status == SyncJobStatus.retrying)
-        .toList();
+    final live = all.where((j) => j.status.isActive).toList();
     live.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return live;
   }
@@ -262,6 +268,10 @@ class SyncManager {
   Future<_JobOutcome> _processJob(SyncJob initialJob) async {
     var job = initialJob;
     var failedCount = initialJob.retryCount;
+    // At most one auth-refresh attempt per run. Without this, a server that
+    // keeps returning 401 while `refresh()` keeps returning true would loop
+    // forever (refresh → retry → 401 → refresh → …).
+    var authRefreshAttempted = false;
 
     while (true) {
       if (_paused || _stopRequested || _disposed) {
@@ -307,7 +317,7 @@ class SyncManager {
           clearFailureReason: true,
         );
         await _repo.update(job);
-        _bus.emit(JobSucceeded(job));
+        _bus.emit(JobSucceeded(job, response));
         _logger.info('Job ${job.id} succeeded');
         return _JobOutcome.success;
       }
@@ -353,9 +363,14 @@ class SyncManager {
               ? FailureReason.fromStatusCode(response.statusCode!)
               : FailureReason.unknown);
 
-      // Auth refresh hook: try once to renew credentials. On success the
-      // engine retries the same request without burning the retry budget.
-      if (reason == FailureReason.unauthorized && _authRefresher != null) {
+      // Auth refresh hook: try once per run to renew credentials. On success
+      // the engine retries the same request without burning the retry budget.
+      // A second 401 in the same run falls through to the classifier
+      // (unauthorized → non-retryable → failed) instead of refreshing again.
+      if (reason == FailureReason.unauthorized &&
+          _authRefresher != null &&
+          !authRefreshAttempted) {
+        authRefreshAttempted = true;
         _logger.info('Job ${job.id}: 401 — attempting auth refresh');
         bool refreshed = false;
         try {
@@ -425,7 +440,7 @@ class SyncManager {
           clearFailureReason: true,
         );
         await _repo.update(mutated);
-        _bus.emit(JobSucceeded(mutated));
+        _bus.emit(JobSucceeded(mutated, response));
         _logger.info('Conflict on ${job.id}: server wins → job closed');
         return _JobOutcome.success;
 
@@ -498,6 +513,12 @@ class SyncManager {
     }
   }
 
+  /// Abort the in-flight sync run. The current job's attempt is allowed to
+  /// finish; the loop then exits and the job is restored to a queued status.
+  ///
+  /// This is NOT a persistent gate: the next [sync] call — manual or
+  /// triggered by enqueue / connectivity — starts a fresh run. Use [pause] /
+  /// [resume] to suspend processing durably.
   Future<void> stop() async {
     if (_stopRequested || _disposed) return;
     _stopRequested = true;
@@ -505,6 +526,9 @@ class SyncManager {
     _logger.info('Sync stop requested');
   }
 
+  /// Clears a pending [stop] request without starting a sync. Rarely needed
+  /// now that [sync] clears the flag itself; kept for callers that want to
+  /// un-stop without triggering processing.
   void reset() {
     _stopRequested = false;
   }

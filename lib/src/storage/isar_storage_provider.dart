@@ -110,12 +110,15 @@ class IsarStorageProvider implements StorageProvider {
 
   @override
   Future<void> updateJob(SyncJob job) async {
-    // Match contract: no-op when the job id is absent.
-    final existing =
-        await _db.isarSyncJobs.where().jobIdEqualTo(job.id).findFirst();
-    if (existing == null) return;
     final row = _toRow(job);
-    await _db.writeTxn(() => _db.isarSyncJobs.put(row));
+    // Existence check and put share one transaction so a concurrent delete
+    // can't slip between them (contract: no-op when the id is absent).
+    await _db.writeTxn(() async {
+      final existing =
+          await _db.isarSyncJobs.where().jobIdEqualTo(job.id).findFirst();
+      if (existing == null) return;
+      await _db.isarSyncJobs.put(row);
+    });
   }
 
   @override

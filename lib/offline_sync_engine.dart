@@ -26,10 +26,13 @@ export 'src/repository/queue_repository_impl.dart';
 // Storage providers
 export 'src/storage/file_storage_provider.dart';
 export 'src/storage/in_memory_storage_provider.dart';
-// Isar uses 64-bit int literals that JavaScript can't represent.
-// On web we substitute a stub that throws if instantiated.
+// Isar uses dart:ffi and 64-bit int literals that JavaScript can't
+// represent. On web we substitute a stub that throws if instantiated.
+// `dart.library.js_interop` is true for BOTH web compilers (dart2js and
+// dart2wasm), unlike the legacy `dart.library.html` which is false under
+// wasm and would leak the ffi import into a wasm build.
 export 'src/storage/isar_storage_provider.dart'
-    if (dart.library.html) 'src/storage/isar_storage_provider_stub.dart';
+    if (dart.library.js_interop) 'src/storage/isar_storage_provider_stub.dart';
 export 'src/storage/storage_provider.dart';
 
 // Sync internals exposed for advanced use

@@ -1,5 +1,8 @@
-name: offline_sync_engine_example
-description: Demonstrates offline_sync_engine end-to-end.
+name: syncstore
+description: >-
+  SyncStore — offline-first inventory management reference app for the
+  offline_sync_engine package. Demonstrates every engine capability against
+  real public APIs.
 publish_to: 'none'
 version: 1.0.0
 
@@ -12,12 +15,19 @@ dependencies:
     sdk: flutter
   offline_sync_engine:
     path: ..
-  path_provider: ^2.1.4
   flutter_riverpod: ^2.6.1
+  go_router: ^14.6.0
+  image_picker: ^1.1.2
+  cached_network_image: ^3.4.1
+  flutter_animate: ^4.5.0
+  path_provider: ^2.1.4
   intl: ^0.20.1
+  crypto: ^3.0.5
   meta: ^1.15.0
 
 dev_dependencies:
+  flutter_test:
+    sdk: flutter
   flutter_lints: ^4.0.0
 
 flutter:

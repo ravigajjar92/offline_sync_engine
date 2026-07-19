@@ -47,11 +47,20 @@ class HttpSyncClient implements SyncApiClient {
 
   void close() => _client.close();
 
+  /// Joins [baseUrl] and [endpoint] by simple concatenation (Dio-style):
+  /// `base https://h/api/v1` + `/users` → `https://h/api/v1/users`.
+  ///
+  /// Deliberately NOT `Uri.resolve`, whose RFC 3986 semantics make a
+  /// leading-slash endpoint REPLACE the base's path — silently dropping
+  /// `/api/v1` prefixes. Absolute `http(s)://` endpoints bypass the base.
   Uri _resolve(String endpoint) {
     if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
       return Uri.parse(endpoint);
     }
-    return baseUrl.resolve(endpoint);
+    var base = baseUrl.toString();
+    if (base.endsWith('/')) base = base.substring(0, base.length - 1);
+    final path = endpoint.startsWith('/') ? endpoint : '/$endpoint';
+    return Uri.parse('$base$path');
   }
 
   Map<String, String> _mergeHeaders(

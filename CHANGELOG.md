@@ -1,5 +1,52 @@
 ## Unreleased
 
+* **Fix:** `HttpSyncClient` now joins `baseUrl` + endpoint by concatenation
+  (Dio-style). Previously it used `Uri.resolve`, whose RFC semantics made a
+  leading-slash endpoint silently REPLACE the base's path — a base of
+  `https://host/api/v1` plus `/users` produced `https://host/users` (404).
+* **Fix:** `sync()` calls now serialize on the internal mutex instead of
+  returning early while a run is in flight. An `enqueue` landing in the
+  teardown window of a finishing run could previously lose its auto-sync
+  trigger, stalling chained-job patterns until the next external trigger.
+* **Fix:** `AuthRefresher` is now invoked at most once per job run. Previously
+  a server that kept returning 401 while `refresh()` kept returning `true`
+  put the job into an infinite refresh → retry loop. A second 401 in the same
+  run now falls through to the classifier (`unauthorized` → failed).
+* **Breaking (minor):** `JobSucceeded` now carries the completing
+  `SyncResponse` (`JobSucceeded(job, response)`), so apps can read
+  server-assigned data (ids, upload URLs) directly from the event — the
+  building block for chaining dependent jobs. Pattern-matching listeners
+  are unaffected.
+* New `OfflineSyncConfig.conflictResolver` — inject a custom
+  `ConflictResolver` (takes precedence over `strategy`; parity with
+  `retryClassifier`).
+* **Breaking (minor):** removed `SyncJobStatus.isQueued` — it disagreed with
+  the sync loop by including `conflict`. Use `isActive` (pending / retrying:
+  exactly what the loop picks up).
+* `SyncJob.retryCount` semantics documented precisely: it counts **failed
+  delivery attempts** (initial attempt included); a job gives up after
+  `maxRetries + 1` total attempts. Field name kept for storage compat.
+* `SyncStarted` / `SyncCompleted` are no longer emitted for zero-work sync
+  passes (empty queue or a redundant concurrent `sync()` call).
+* Web conditional export now keys on `dart.library.js_interop` instead of
+  the legacy `dart.library.html`, so Wasm web builds also get the Isar stub
+  instead of leaking a `dart:ffi` import.
+* `IsarStorageProvider.updateJob` runs its existence check and put in a
+  single transaction.
+* `connectivity_plus` constraint widened to `>=6.0.5 <8.0.0`; verified
+  against 7.3.0.
+* **Fix:** `FileStorageProvider`'s serialized write chain no longer poisons
+  itself after a transient disk failure — the failing caller still receives
+  the `StorageException`, but subsequent writes succeed once the disk
+  recovers.
+* **Fix:** `stop()` is no longer a one-way trap. `sync()` (manual or
+  automatic) now clears a pending stop request and starts a fresh run, as
+  the facade docs always promised. `stop()` = abort the in-flight run;
+  `pause()`/`resume()` remain the persistent gate.
+* **Fix:** `OfflineSync.initialize` docs corrected (subsequent calls are
+  no-ops that ignore their arguments — call `dispose()` to re-initialize)
+  and concurrent calls during startup now share one initialization instead
+  of racing to create two engines.
 * **Form-data and multipart support**. New `SyncPayloadFormat` enum
   (`json` / `formUrlEncoded` / `multipart`) on `SyncJob`. New `SyncFileRef`
   value type for marking multipart file parts in the payload — only the

@@ -18,6 +18,14 @@ class SyncJob {
   final HttpMethod method;
   final Map<String, dynamic> payload;
   final Map<String, String>? headers;
+
+  /// Number of **failed delivery attempts** so far — the initial attempt
+  /// counts, so a job that has failed once has `retryCount == 1`. A job
+  /// gives up when this exceeds `OfflineSyncConfig.maxRetries`, i.e. after
+  /// `maxRetries + 1` total attempts (1 initial + maxRetries retries).
+  ///
+  /// (The name is kept for storage compatibility; read it as
+  /// "failedAttemptCount".)
   final int retryCount;
   final DateTime createdAt;
   final DateTime updatedAt;

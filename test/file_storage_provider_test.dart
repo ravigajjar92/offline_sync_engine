@@ -16,6 +16,57 @@ void main() {
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
   });
 
+  test('write chain recovers after a transient disk failure', () async {
+    final p = FileStorageProvider(path: filePath);
+    await p.initialize();
+    await p.saveJob(SyncJob(
+      id: 'ok-before',
+      endpoint: '/x',
+      method: HttpMethod.post,
+      payload: const {},
+      createdAt: DateTime.utc(2024),
+      updatedAt: DateTime.utc(2024),
+    ));
+
+    // Simulate a disk fault: replace the queue file with a directory so
+    // writeAsString fails.
+    File(filePath).deleteSync();
+    Directory(filePath).createSync();
+
+    await expectLater(
+      p.saveJob(SyncJob(
+        id: 'fails',
+        endpoint: '/x',
+        method: HttpMethod.post,
+        payload: const {},
+        createdAt: DateTime.utc(2024),
+        updatedAt: DateTime.utc(2024),
+      )),
+      throwsA(isA<StorageException>()),
+    );
+
+    // Disk recovers.
+    Directory(filePath).deleteSync();
+
+    // The chain must NOT be poisoned by the earlier failure: this write
+    // succeeds and persists the full in-memory state.
+    await p.saveJob(SyncJob(
+      id: 'ok-after',
+      endpoint: '/x',
+      method: HttpMethod.post,
+      payload: const {},
+      createdAt: DateTime.utc(2024),
+      updatedAt: DateTime.utc(2024),
+    ));
+    await p.dispose();
+
+    final reload = FileStorageProvider(path: filePath);
+    await reload.initialize();
+    final ids = (await reload.getAllJobs()).map((j) => j.id).toSet();
+    expect(ids, containsAll(['ok-before', 'fails', 'ok-after']));
+    await reload.dispose();
+  });
+
   test('persists jobs across provider instances', () async {
     final first = FileStorageProvider(path: filePath);
     await first.initialize();

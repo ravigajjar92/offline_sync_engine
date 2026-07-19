@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../models/sync_job.dart';
+import '../models/sync_response.dart';
 
 /// Sealed hierarchy of events emitted by `OfflineSync.events`.
 ///
@@ -53,7 +54,14 @@ final class JobProcessing extends SyncEvent {
 
 final class JobSucceeded extends SyncEvent {
   final SyncJob job;
-  JobSucceeded(this.job);
+
+  /// The transport response that completed the job. Gives apps access to
+  /// server-assigned data (ids, upload URLs, …) without a follow-up read —
+  /// essential for chaining dependent jobs (e.g. upload image → create
+  /// record referencing the returned URL).
+  final SyncResponse response;
+
+  JobSucceeded(this.job, this.response);
 }
 
 final class JobFailed extends SyncEvent {

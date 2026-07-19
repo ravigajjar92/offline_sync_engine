@@ -1,61 +1,40 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:offline_sync_engine/offline_sync_engine.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
-import 'features/contacts/data/contact_repository.dart';
-import 'features/contacts/providers/contact_providers.dart';
-import 'shared/providers.dart';
-import 'toggleable_api_client.dart';
+import 'features/auth/token_store.dart';
+import 'features/product/data/product_cache.dart';
+import 'features/product/product_providers.dart';
+import 'shared/engine_service.dart';
+import 'shared/lab_settings.dart';
 
-/// Bootstrap: spin up the engine, hand it to a [ContactRepository] that uses
-/// **only** the offline_sync_engine package, then expose everything to the
-/// app via Riverpod.
+/// SyncStore — offline-first inventory management demo for
+/// `offline_sync_engine`.
+///
+/// Bootstrap creates the objects that must OUTLIVE engine rebuilds (product
+/// cache, token store, lab settings); the engine itself is built lazily by
+/// [EngineService] so Settings can dispose + re-initialize it at runtime.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final api = ToggleableApiClient(
-    HttpSyncClient(baseUrl: Uri.parse('https://jsonplaceholder.typicode.com')),
+  final cache = ProductCache(
+    path: kIsWeb
+        ? null
+        : '${(await getApplicationDocumentsDirectory()).path}'
+            '/syncstore_products.json',
   );
-
-  // Queue persistence: Isar on every platform that ships the native binary
-  // (Android, iOS, macOS, Windows, Linux). Web falls back to in-memory.
-  final StorageProvider queueStorage = kIsWeb
-      ? InMemoryStorageProvider()
-      : IsarStorageProvider(
-          directory: (await getApplicationDocumentsDirectory()).path,
-        );
-
-  // No `connectivity:` arg → engine builds the default ConnectivityPlusMonitor
-  // which watches the real OS connectivity state. Banner reflects actual
-  // wifi / cellular status; reconnect-retry fires on real transitions.
-  final engine = await OfflineSyncEngine.initialize(
-    config: const OfflineSyncConfig(
-      maxRetries: 4,
-      retryDelay: Duration(milliseconds: 800),
-      autoSync: true,
-      syncOnConnectivity: true,
-      loggingEnabled: true,
-      strategy: ConflictStrategy.lastWriteWins,
-    ),
-    storage: queueStorage,
-    apiClient: api,
-  );
-
-  final repo = ContactRepository(engine: engine);
-  await repo.bootstrap();
+  await cache.load();
 
   runApp(
     ProviderScope(
       overrides: [
-        engineHandlesProvider.overrideWithValue(
-          EngineHandles(api: api, engine: engine),
-        ),
-        contactRepositoryProvider.overrideWithValue(repo),
+        productCacheProvider.overrideWithValue(cache),
+        tokenStoreProvider.overrideWithValue(TokenStore()),
+        labSettingsProvider.overrideWithValue(LabSettings()),
       ],
-      child: const CrmApp(),
+      child: const SyncStoreApp(),
     ),
   );
 }

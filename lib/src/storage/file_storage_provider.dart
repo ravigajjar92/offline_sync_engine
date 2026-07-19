@@ -81,8 +81,12 @@ class FileStorageProvider implements StorageProvider {
   }
 
   /// Serialize disk writes so a fast burst of saves can't interleave on disk.
+  ///
+  /// The caller of a failed write receives the [StorageException], but the
+  /// chain itself swallows the error so one transient disk failure doesn't
+  /// poison every subsequent write for the life of the provider.
   Future<void> _persist() {
-    _writeChain = _writeChain.then((_) async {
+    final write = _writeChain.then((_) async {
       final encoded =
           jsonEncode(_jobs.values.map((j) => j.toJson()).toList(growable: false));
       try {
@@ -95,7 +99,9 @@ class FileStorageProvider implements StorageProvider {
         );
       }
     });
-    return _writeChain;
+    // Keep the chain healthy regardless of this write's outcome.
+    _writeChain = write.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return write;
   }
 
   @override

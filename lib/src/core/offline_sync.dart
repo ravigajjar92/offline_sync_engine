@@ -23,6 +23,7 @@ class OfflineSync {
   OfflineSync._();
 
   static OfflineSyncEngine? _engine;
+  static Future<void>? _pendingInit;
 
   /// Whether [initialize] has been called and the engine is ready.
   static bool get isInitialized => _engine != null;
@@ -38,13 +39,18 @@ class OfflineSync {
     return e;
   }
 
-  /// Compose the engine. Idempotent — a second call with the same arguments
-  /// is a no-op; a second call with different arguments throws.
+  /// Compose the engine.
+  ///
+  /// Idempotent: once initialized, subsequent calls are no-ops and their
+  /// arguments are **ignored** — this method never reconfigures a live
+  /// engine. To re-initialize with different arguments, call [dispose]
+  /// first. Concurrent calls during startup share the same initialization
+  /// (only one engine is ever created).
   ///
   /// Defaults:
   ///   * [storage]      — [InMemoryStorageProvider] (NOT persistent — provide
-  ///                      `FileStorageProvider` or your own implementation for
-  ///                      production).
+  ///                      `IsarStorageProvider` / `FileStorageProvider` or
+  ///                      your own implementation for production).
   ///   * [apiClient]    — **required**. The package never makes assumptions
   ///                      about your transport.
   ///   * [connectivity] — [ConnectivityPlusMonitor].
@@ -56,15 +62,21 @@ class OfflineSync {
     StorageProvider? storage,
     ConnectivityMonitor? connectivity,
     SyncLogger? logger,
-  }) async {
-    if (_engine != null) return;
-    _engine = await OfflineSyncEngine.initialize(
-      config: config,
-      storage: storage ?? InMemoryStorageProvider(),
-      apiClient: apiClient,
-      connectivity: connectivity,
-      logger: logger,
-    );
+  }) {
+    if (_engine != null) return Future.value();
+    return _pendingInit ??= () async {
+      try {
+        _engine = await OfflineSyncEngine.initialize(
+          config: config,
+          storage: storage ?? InMemoryStorageProvider(),
+          apiClient: apiClient,
+          connectivity: connectivity,
+          logger: logger,
+        );
+      } finally {
+        _pendingInit = null;
+      }
+    }();
   }
 
   /// Add a job to the queue. Returns the persisted [SyncJob].

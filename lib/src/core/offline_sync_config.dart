@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 
+import '../conflict/conflict_resolver.dart';
 import '../models/conflict_strategy.dart';
 import '../sync/auth_refresher.dart';
 import '../sync/retry_classifier.dart';
@@ -29,8 +30,14 @@ class OfflineSyncConfig {
   /// Verbose console logs. Off by default.
   final bool loggingEnabled;
 
-  /// Strategy used when the server reports a conflict.
+  /// Strategy used when the server reports a conflict. Ignored when
+  /// [conflictResolver] is provided.
   final ConflictStrategy strategy;
+
+  /// Custom conflict resolver. When set it takes precedence over [strategy]
+  /// (parity with [retryClassifier]) — use it for domain-specific merge
+  /// logic or a resolver whose behavior can change at runtime.
+  final ConflictResolver? conflictResolver;
 
   /// Decides which [FailureReason]s remain eligible for automatic retry.
   /// Defaults to [DefaultRetryClassifier].
@@ -55,6 +62,7 @@ class OfflineSyncConfig {
     this.syncOnConnectivity = true,
     this.loggingEnabled = false,
     this.strategy = ConflictStrategy.lastWriteWins,
+    this.conflictResolver,
     this.retryClassifier = const DefaultRetryClassifier(),
     this.retryFailedOnReconnect = true,
     this.authRefresher,
@@ -67,6 +75,7 @@ class OfflineSyncConfig {
     bool? syncOnConnectivity,
     bool? loggingEnabled,
     ConflictStrategy? strategy,
+    ConflictResolver? conflictResolver,
     RetryClassifier? retryClassifier,
     bool? retryFailedOnReconnect,
     AuthRefresher? authRefresher,
@@ -78,6 +87,7 @@ class OfflineSyncConfig {
       syncOnConnectivity: syncOnConnectivity ?? this.syncOnConnectivity,
       loggingEnabled: loggingEnabled ?? this.loggingEnabled,
       strategy: strategy ?? this.strategy,
+      conflictResolver: conflictResolver ?? this.conflictResolver,
       retryClassifier: retryClassifier ?? this.retryClassifier,
       retryFailedOnReconnect:
           retryFailedOnReconnect ?? this.retryFailedOnReconnect,

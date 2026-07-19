@@ -326,6 +326,27 @@ void main() {
     });
   });
 
+  group('stop / restart', () {
+    test('sync() after stop() starts a fresh run (stop is not a trap)',
+        () async {
+      await bootstrap();
+      await manager.stop();
+      expect(manager.isStopped, isTrue);
+
+      await repo.enqueue(
+        method: HttpMethod.post,
+        endpoint: '/x',
+        payload: const {},
+      );
+
+      // The facade docs promise "Use sync() to start again" — verify it.
+      await manager.sync();
+      expect(manager.isStopped, isFalse);
+      expect(api.calls.length, 1);
+      expect((await repo.findAll()).first.status, SyncJobStatus.completed);
+    });
+  });
+
   group('thread safety', () {
     test('concurrent sync calls do not duplicate processing', () async {
       await bootstrap();
@@ -741,6 +762,99 @@ void main() {
     });
   });
 
+  group('AuthRefresher loop guard', () {
+    test(
+        'server that keeps returning 401 while refresh keeps succeeding '
+        'does NOT loop — one refresh per run, then failed', () async {
+      final refresher = _ScriptedRefresher([true, true, true]);
+      await bootstrap(
+        config: OfflineSyncConfig(
+          maxRetries: 3,
+          retryDelay: Duration.zero,
+          autoSync: false,
+          syncOnConnectivity: false,
+          authRefresher: refresher,
+        ),
+      );
+      // Every attempt 401s, forever.
+      api.respondWith((_) => const SyncResponse.failure(
+            error: '401',
+            statusCode: 401,
+            failureReason: FailureReason.unauthorized,
+          ));
+
+      final job = await repo.enqueue(
+        method: HttpMethod.get,
+        endpoint: '/secure',
+        payload: const {},
+      );
+      await manager.sync().timeout(const Duration(seconds: 5));
+
+      final reloaded = (await storage.getJob(job.id))!;
+      expect(reloaded.status, SyncJobStatus.failed);
+      expect(reloaded.failureReason, FailureReason.unauthorized);
+      expect(refresher.callCount, 1); // exactly one refresh attempt
+      expect(api.calls.length, 2); // initial + one post-refresh retry
+    });
+  });
+
+  group('JobSucceeded carries the response', () {
+    test('listener can read server-assigned data from response.body',
+        () async {
+      await bootstrap();
+      api.enqueueResponse(const SyncResponse.success(
+        statusCode: 201,
+        body: {'id': 42, 'location': 'https://cdn.example.com/x.png'},
+      ));
+
+      SyncResponse? seen;
+      final sub = bus.stream.listen((e) {
+        if (e is JobSucceeded) seen = e.response;
+      });
+
+      await repo.enqueue(
+        method: HttpMethod.post,
+        endpoint: '/upload',
+        payload: const {},
+      );
+      await manager.sync();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen, isNotNull);
+      expect((seen!.body as Map)['id'], 42);
+      expect((seen!.body as Map)['location'],
+          'https://cdn.example.com/x.png');
+      await sub.cancel();
+    });
+  });
+
+  group('config.conflictResolver override', () {
+    test('custom resolver returning manual parks the job in conflict status',
+        () async {
+      await bootstrap(
+        config: OfflineSyncConfig(
+          maxRetries: 3,
+          retryDelay: Duration.zero,
+          autoSync: false,
+          syncOnConnectivity: false,
+          // Would normally be lastWriteWins via `strategy` — the override
+          // must win.
+          conflictResolver: _ManualResolver(),
+        ),
+      );
+      api.enqueueResponse(const SyncResponse.conflict(serverState: {'v': 2}));
+
+      final job = await repo.enqueue(
+        method: HttpMethod.put,
+        endpoint: '/x',
+        payload: const {},
+      );
+      await manager.sync();
+
+      expect((await storage.getJob(job.id))!.status, SyncJobStatus.conflict);
+    });
+  });
+
   group('FailedJobsRequeued event', () {
     test('emitted by retryFailed when it actually re-arms jobs', () async {
       await bootstrap();
@@ -769,6 +883,15 @@ void main() {
       await sub.cancel();
     });
   });
+}
+
+class _ManualResolver implements ConflictResolver {
+  @override
+  ConflictDecision resolve({
+    required SyncJob localJob,
+    required Map<String, dynamic>? serverState,
+  }) =>
+      ConflictDecision.manual;
 }
 
 class _ScriptedRefresher implements AuthRefresher {

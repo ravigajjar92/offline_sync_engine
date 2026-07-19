@@ -91,6 +91,35 @@ void main() {
     await sub.cancel();
   });
 
+  test('concurrent initialize calls create exactly one engine', () async {
+    await OfflineSync.dispose();
+    final storage = _CountingStorage();
+
+    await Future.wait([
+      OfflineSync.initialize(
+        config: const OfflineSyncConfig(retryDelay: Duration.zero),
+        storage: storage,
+        apiClient: api,
+        connectivity: connectivity,
+      ),
+      OfflineSync.initialize(
+        config: const OfflineSyncConfig(retryDelay: Duration.zero),
+        storage: storage,
+        apiClient: api,
+        connectivity: connectivity,
+      ),
+      OfflineSync.initialize(
+        config: const OfflineSyncConfig(retryDelay: Duration.zero),
+        storage: storage,
+        apiClient: api,
+        connectivity: connectivity,
+      ),
+    ]);
+
+    expect(OfflineSync.isInitialized, isTrue);
+    expect(storage.initializeCalls, 1);
+  });
+
   test('throws SyncStateException when not initialized', () async {
     await OfflineSync.dispose();
     expect(
@@ -109,4 +138,17 @@ void main() {
       connectivity: connectivity,
     );
   });
+}
+
+class _CountingStorage extends InMemoryStorageProvider {
+  int initializeCalls = 0;
+
+  @override
+  Future<void> initialize() async {
+    initializeCalls++;
+    // Yield so concurrent initialize() callers overlap while this one is
+    // still in flight — that's the race we're guarding against.
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    return super.initialize();
+  }
 }

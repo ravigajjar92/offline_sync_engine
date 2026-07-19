@@ -28,8 +28,10 @@ enum SyncJobStatus {
 
   bool get isTerminal =>
       this == completed || this == failed || this == cancelled;
-  bool get isQueued =>
-      this == pending || this == retrying || this == conflict;
+
+  /// Whether the sync loop will pick this job up on its next pass.
+  /// `conflict` and `paused` jobs are NOT active — they wait for the
+  /// application to resolve / resume them.
   bool get isActive => this == pending || this == retrying;
 
   static SyncJobStatus fromName(String value) {

@@ -1,149 +1,162 @@
-# Offline CRM — `offline_sync_engine` reference app
+# SyncStore — offline_sync_engine reference app
 
-A production-style Flutter application demonstrating how to integrate
-`offline_sync_engine` into a real product. The app is a small CRM that lets
-you list, create, edit, and delete customer contacts — entirely offline if
-needed — and replays every queued change to the server when connectivity
-returns.
+A production-style **inventory management** app demonstrating every
+capability of the `offline_sync_engine` package against real public APIs.
+Create products with photos, go offline, watch the queue persist, reconnect,
+and watch everything synchronize — with full visibility into every job,
+retry, and failure.
 
-Backend: [jsonplaceholder.typicode.com](https://jsonplaceholder.typicode.com)
-(`GET / POST / PUT / DELETE /users`). JSONPlaceholder does not persist
-writes; for demo purposes the engine treats `2xx` responses as authoritative
-acknowledgements.
+**Backends (all real, nothing mocked):**
 
-## Screenshots
+- [Platzi Fake Store API](https://fakeapi.platzi.com) — products CRUD,
+  multipart file upload, and a real auth flow (login / refresh / protected
+  profile). Note: it's a shared fake store that resets periodically.
+- [postman-echo.com](https://postman-echo.com) — exact-status-code simulator
+  for the failure lab (400/401/403/404/409/429/500).
 
-> Drop your screenshots into `docs/screens/` and update these references.
-
-| Contacts | Sync Dashboard | Sync Logs | Offline → Online |
-| --- | --- | --- | --- |
-| `docs/screens/contacts.png` | `docs/screens/dashboard.png` | `docs/screens/logs.png` | `docs/screens/sync.gif` |
-
-## Running
+## Run it
 
 ```bash
 cd example
 flutter pub get
-flutter run -d <device>     # chrome, macos, an emulator, a real device, ...
+flutter run -d <device>    # macos, chrome, android emulator, iphone…
 ```
 
-The app works on Android, iOS, web, macOS, Windows and Linux.
+Web note: images and Isar persistence are unavailable on web (`dart:io`) —
+the app falls back to in-memory storage with image features hidden.
 
-## Try the offline-first flow
+## Tabs
 
-1. **Launch the app** — it pulls the seed user list from JSONPlaceholder
-   into the local cache.
-2. **Open Settings → "Simulate online"** and turn it OFF.
-3. **Go back to Contacts and create a new contact.** The card appears
-   immediately with a "Pending sync" chip. The Dashboard's "Pending"
-   counter ticks up.
-4. **Edit a contact and delete another.** Two more pending jobs queue up.
-5. **Flip "Simulate online" back ON.** Watch the Dashboard:
-   - Pending → Processing → Completed
-   - The Logs tab streams `POST /users succeeded`, `PUT /users/5 succeeded`,
-     `DELETE /users/8 succeeded`, `Sync complete — queue empty`
-6. **Turn on "Inject 50% flakiness"** to see the exponential-backoff retries
-   (delays of 0.8s, 1.6s, 3.2s, 6.4s) work in real time.
+| Tab | What it demonstrates |
+| --- | --- |
+| **Products** | GET list, search & status filters, pull-to-refresh with an error banner, per-product sync badges, product details, add/edit with camera/gallery image, PATCH rename, DELETE with confirm |
+| **Dashboard** | All 8 job statuses as live counters, recoverable vs permanent failure taxonomy, queue size / avg attempts / last sync, retry-failed action |
+| **Queue** | Queue Inspector: per-job method, endpoint, status, failure reason, `Attempt N/M`, expandable payload/headers/response/retry-history, per-job pause / resume / cancel / remove |
+| **Settings** | Login + AuthRefresher demos, live engine re-configuration (dispose → re-initialize), Sync Lab (classifier / conflict strategy / SHA-256 / flakiness), failure simulator, maintenance |
+
+Plus the **Sync Timeline** (Dashboard → timeline icon): a chronological
+feed of every engine event, including connectivity transitions.
+
+## Demo scenarios
+
+### 1 — Online CRUD
+Create, edit, rename (PATCH), and delete products while online. Each action
+appears in the queue momentarily and completes.
+
+### 2 — Offline creation with image (chained jobs)
+1. Turn off Wi-Fi. The banner goes red.
+2. Add a product with a photo. The card shows **Uploading image**.
+3. Open Queue: only the **upload** job waits — the create job *cannot exist
+   yet* because it needs the URL from the upload's response.
+4. Turn Wi-Fi on. Watch the Timeline: upload completes → the create job is
+   enqueued automatically with the returned URL (`JobSucceeded.response`) →
+   product flips to **Synced** with a server id.
+
+### 3 — Offline edit / 4 — Offline delete
+Same flow with PUT and DELETE. Deleting a never-synced product purges its
+queued jobs instead (nothing to tell the server).
+
+### 5 — Retry exhaustion and automatic recovery
+1. Offline, add a product. With auto-sync on, the engine retries with
+   exponential backoff until the budget is exhausted → **Failed
+   (noConnection)** — visible in Queue with attempt counts.
+2. Reconnect. The engine re-arms recoverable failures automatically
+   (`retryFailedOnReconnect`), resets the counter, and syncs. No user
+   action.
+
+### 6 — Mixed queue
+Queue several creates/edits/deletes offline; reconnect and watch strict
+FIFO execution in the Timeline.
+
+### Auth: 401 → refresh → free retry
+1. Settings → Login (`john@mail.com` / `changeme` — Platzi's public demo
+   account).
+2. Tap **Force token expiry**, then **Fetch protected profile**.
+3. Timeline shows: 401 → AuthRefresher exchanges the refresh token → the
+   request retries once *without* consuming its retry budget → succeeds.
+
+Tokens are injected at **execute time** by a custom `SyncApiClient` wrapper
+(`AuthedApiClient`) — queued jobs on disk never contain credentials (see
+the package README's Security section).
+
+### Conflicts (409)
+Settings → Sync Lab: pick a strategy, then **Simulate conflict**:
+- `serverWins` → job closes as completed
+- `clientWins` → retries until the budget is exhausted
+- `lastWriteWins` → compares `updatedAt` timestamps
+- **Manual** (a custom `ConflictResolver`) → job parks in **CONFLICT**
+  status — visible in the Queue Inspector
+
+### Failure classification
+Settings → Failure simulator: one button per status code. Permanent reasons
+(400/403/404) fail on attempt 1; retryable ones (429/500) back off and
+retry. Flip **Aggressive retry classifier** to watch a custom
+`RetryClassifier` retry everything.
 
 ## Architecture
 
 ```
 lib/
-├── main.dart                       # bootstrap: build singletons, wire ProviderScope
-├── app.dart                        # MaterialApp + theme
-├── home_shell.dart                 # bottom-nav scaffold (3 tabs)
-├── toggleable_api_client.dart      # demo-only wrapper around HttpSyncClient
-│
-├── core/
-│   ├── theme.dart                  # AppTheme + StatusPalette
-│   └── snack.dart                  # snackbar helper
-│
+├── main.dart                  # bootstrap: cache + token store + lab settings
+├── app.dart / router.dart / shell.dart
+├── core/                      # theme, snackbars
 ├── shared/
-│   ├── providers.dart              # root providers: engine, api, connectivity, queue, stats, logs
-│   └── connectivity_banner.dart    # online/offline strip below the AppBar
-│
+│   ├── engine_service.dart    # engine lifecycle: init + live rebuild
+│   ├── lab_settings.dart      # delegating RetryClassifier/ConflictResolver
+│   ├── event_log.dart         # timeline + per-job response/retry history
+│   ├── providers.dart         # queue, stats, connectivity, syncing state
+│   └── widgets/               # 4-state connectivity banner
 └── features/
-    ├── contacts/
-    │   ├── domain/contact.dart                          # Contact model + sync state
-    │   ├── data/contact_repository.dart                 # all CRUD via engine.enqueue / engine.apiClient
-    │   ├── providers/contact_providers.dart
-    │   └── presentation/
-    │       ├── contacts_page.dart
-    │       ├── contact_form_page.dart
-    │       └── widgets/contact_card.dart
-    │
-    ├── dashboard/
-    │   ├── log_entry.dart
-    │   └── presentation/
-    │       ├── dashboard_page.dart
-    │       └── widgets/{stat_card, queue_tile, log_tile}.dart
-    │
-    └── settings/
-        └── presentation/settings_page.dart
+    ├── auth/                  # TokenStore, PlatziAuthService,
+    │                          # AuthedApiClient, PlatziAuthRefresher, login
+    ├── product/               # domain model, JSON cache, chaining repository,
+    │                          # list / details / form screens
+    ├── dashboard/  queue/  timeline/  settings/
 ```
 
-### Layer responsibilities
+Key design points:
 
-| Layer            | Responsibility                                                                     |
-| ---------------- | ---------------------------------------------------------------------------------- |
-| **Domain**       | `Contact` model + `ContactSyncState` enum. No Flutter / IO dependencies.           |
-| **Data**         | Local store (JSON file), REST client (`http`), repository wiring.                  |
-| **Presentation** | Pages, widgets, navigation.                                                        |
-| **Shared**       | Cross-cutting Riverpod providers, banners, dialogs.                                |
+- **Everything flows through the engine.** Writes are `engine.enqueue(...)`;
+  reads reuse `engine.apiClient`. No second HTTP stack.
+- **Chained dependent jobs** are app-level: the repository listens for the
+  upload's `JobSucceeded`, takes `response.body['location']`, and enqueues
+  the dependent create/update. While offline, only the first link of the
+  chain sits in the queue.
+- **Products survive restarts** in a JSON-file cache; *pending states* are
+  re-derived from the persisted queue on cold start.
+- **Engine config changes** (retries, delays, autoSync…) dispose and
+  re-initialize the engine live — the on-disk queue survives.
 
-### Package-only repository
+### Instance API vs static facade
 
-The example deliberately uses **only the `offline_sync_engine` package** —
-no separate local database, no separate HTTP client, no `package:http`
-imports, no UUID library. The repository's entire contract is satisfied by
-the package surface:
+This app uses the **instance API** (`OfflineSyncEngine.initialize`) because
+Riverpod DI and live engine rebuilds need an object to hold. Simpler apps
+can use the static facade one-to-one:
 
-| Repository operation | What it actually calls in the package |
-| -------------------- | ------------------------------------- |
-| `bootstrap()`        | `engine.allJobs()` to rehydrate, then `refresh()` |
-| `refresh()`          | `engine.apiClient.execute(GET /users)` — reuses the engine's `SyncApiClient` |
-| `create / update / delete` | `engine.enqueue(...)` — every write, online or offline |
-| Sync reconciliation  | Listens to `engine.events` for `JobSucceeded` / `JobFailed` / `ConnectivityRestored` |
-
-Persistence is delegated to the engine's queue. When you create a contact
-offline, kill the app, and reopen it, the contact card is still there —
-because the engine persisted the pending `POST /users` job to disk, and
-`bootstrap()` reads it back at startup and reconstructs the contact from
-the job payload.
-
-The trade-off: contacts that have *already synced* to the server are not
-cached locally; they're refetched on the next `refresh()`. This is honest —
-the package handles the offline-write side; cached reads of synced records
-are a separate concern not in scope for this package.
-
-### State management
-
-Plain Riverpod (no annotations / codegen). The notable providers:
-
-| Provider                       | What it surfaces                                              |
-| ------------------------------ | ------------------------------------------------------------- |
-| `offlineSyncEngineProvider`    | Singleton `OfflineSyncEngine`                                 |
-| `toggleableApiClientProvider`  | Wrapped client used by the offline-simulation switch          |
-| `connectivityProvider`         | `Stream<bool>` of online state                                |
-| `queueProvider`                | Live `List<SyncJob>` (updates on every event)                 |
-| `statisticsProvider`           | Roll-up counters used by stat cards                           |
-| `logsProvider`                 | Ring buffer of activity log entries                           |
-| `contactRepositoryProvider`    | Domain-level CRUD                                             |
-| `contactsProvider`             | Live `List<Contact>`                                          |
-| `isOnlineProvider`             | Convenience read of `connectivityProvider`                    |
-
-## Platform configuration
-
-These were added on top of the default `flutter create` scaffolding so the
-app can make real HTTP calls everywhere:
-
-- **Android** — `INTERNET` + `ACCESS_NETWORK_STATE` in `android/app/src/main/AndroidManifest.xml`.
-- **macOS** — `com.apple.security.network.client` in both `DebugProfile.entitlements` and `Release.entitlements`.
-- **Web** — falls back to `InMemoryStorageProvider` (no `dart:io` filesystem).
+| This app | Facade equivalent |
+| --- | --- |
+| `OfflineSyncEngine.initialize(...)` | `OfflineSync.initialize(...)` |
+| `engine.enqueue(...)` | `OfflineSync.enqueue(...)` |
+| `engine.events` | `OfflineSync.events` |
+| `engine.retryFailed()` | `OfflineSync.retryFailed()` |
+| `engine.pauseJob(id)` … | `OfflineSync.pauseJob(id)` … |
 
 ## Tests
 
-The package-level test suite covers the engine itself (queue, retry,
-sync, connectivity, conflict, persistence, events). For example-app-level
-tests, the same patterns apply — every collaborator is injected via a
-Riverpod override.
+```bash
+flutter test
+```
+
+- `product_repository_test.dart` — chained upload→create (URL + server-id
+  capture), offline chain deferral, failure marking, job purge on delete,
+  PATCH rename, cold-start rehydration
+- `platzi_auth_test.dart` — real login/refresh round-trip (network-gated)
+- `app_smoke_test.dart` — app boots, tabs navigate
+
+Engine-driven tests use a scripted `SyncApiClient` double; tests that
+exercise HTTP hit the real APIs (project convention — no mocks).
+
+## Screenshots
+
+> _Placeholders — capture on your device:_ Products list · offline queue ·
+> Queue Inspector expanded · Timeline during scenario 2 · Settings lab.

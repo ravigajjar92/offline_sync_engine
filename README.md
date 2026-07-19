@@ -142,20 +142,30 @@ await OfflineSync.sync();
 OfflineSync.events.listen((event) {
   switch (event) {
     JobQueued(:final job)     => debugPrint('queued ${job.id}'),
-    JobSucceeded(:final job)  => debugPrint('ok ${job.id}'),
+    // JobSucceeded carries the completing response — server-assigned ids /
+    // URLs are right there, no follow-up read needed.
+    JobSucceeded(:final job, :final response) =>
+      debugPrint('ok ${job.id} → ${response.body}'),
     JobFailed(:final job, :final willRetry) =>
-      debugPrint('fail ${job.id} retry=$willRetry'),
+      debugPrint('fail ${job.id} (${job.failureReason?.name}) retry=$willRetry'),
     ConflictDetected(:final job) =>
       debugPrint('conflict ${job.id}'),
+    FailedJobsRequeued(:final count) =>
+      debugPrint('re-armed $count failed jobs'),
     ConnectivityRestored()    => debugPrint('online'),
     ConnectivityLost()        => debugPrint('offline'),
-    _ => null,
+    _ => null, // SyncStarted/Completed/Paused/Resumed, JobPaused/Resumed/Cancelled…
   }
 });
 ```
 
 The `SyncEvent` hierarchy is sealed — a `switch` is exhaustive over every
 event type the engine emits.
+
+`JobSucceeded.response` is the building block for **chained dependent
+jobs**: listen for an upload's success, read the hosted URL from
+`response.body`, then enqueue the record-create that references it. The
+SyncStore example implements exactly this flow.
 
 ### Inspect & manage the queue
 
@@ -164,30 +174,40 @@ final pending = await OfflineSync.pendingJobs();
 final failed  = await OfflineSync.failedJobs();
 final all     = await OfflineSync.allJobs();
 
-await OfflineSync.remove(jobId);
-await OfflineSync.clear();
+await OfflineSync.remove(jobId);       // delete one job
+await OfflineSync.clear();             // drop the whole queue
+await OfflineSync.retryFailed();       // re-arm failed jobs + sync
 ```
 
-### Pause / resume / stop
+### Pause / resume / stop — global and per-job
 
 ```dart
-await OfflineSync.pause();
-await OfflineSync.resume();
-await OfflineSync.stop();
+await OfflineSync.pause();             // persistent gate…
+await OfflineSync.resume();            // …until resumed
+await OfflineSync.stop();              // abort the in-flight run only;
+                                       // the next sync() starts fresh
+
+await OfflineSync.pauseJob(jobId);     // skip one job until resumed
+await OfflineSync.resumeJob(jobId);
+await OfflineSync.cancelJob(jobId);    // never runs; kept for auditability
 ```
 
 ---
 
 ## Configuration
 
-| Field                 | Default              | Description                                          |
-| --------------------- | -------------------- | ---------------------------------------------------- |
-| `maxRetries`          | `5`                  | Max retries after the initial attempt.               |
-| `retryDelay`          | `Duration(seconds:2)`| Base for exponential backoff.                        |
-| `autoSync`            | `true`               | Trigger sync after `enqueue` / on connectivity.      |
-| `syncOnConnectivity`  | `true`               | Trigger sync when network is restored.               |
-| `loggingEnabled`      | `false`              | Print sync activity to stdout (`ConsoleLogger`).     |
-| `strategy`            | `lastWriteWins`      | Conflict-resolution strategy.                        |
+| Field                    | Default               | Description                                                        |
+| ------------------------ | --------------------- | ------------------------------------------------------------------ |
+| `maxRetries`             | `5`                   | Max retries after the initial attempt.                             |
+| `retryDelay`             | `Duration(seconds:2)` | Base for exponential backoff.                                      |
+| `autoSync`               | `true`                | Trigger sync after `enqueue` / resume / reconnect.                 |
+| `syncOnConnectivity`     | `true`                | Trigger sync when network is restored.                             |
+| `loggingEnabled`         | `false`               | Print sync activity to stdout (`ConsoleLogger`).                   |
+| `strategy`               | `lastWriteWins`       | Built-in conflict strategy (ignored if `conflictResolver` is set). |
+| `conflictResolver`       | `null`                | Custom `ConflictResolver` — takes precedence over `strategy`.      |
+| `retryClassifier`        | `DefaultRetryClassifier()` | Decides which `FailureReason`s auto-retry (see below).        |
+| `retryFailedOnReconnect` | `true`                | Re-arm network-failed jobs when connectivity returns.              |
+| `authRefresher`          | `null`                | Token-refresh hook for 401s (see below).                           |
 
 ### Retry schedule
 
@@ -203,6 +223,80 @@ await OfflineSync.stop();
 
 After exhausting `maxRetries`, the job's status becomes `SyncJobStatus.failed`
 and a `JobFailed(willRetry: false)` event is emitted.
+
+---
+
+## Failure classification & recovery
+
+Every failure is classified into a `FailureReason`, stored on the job, and
+run through the `RetryClassifier` — retrying a 400 forever is pointless;
+retrying a 503 is exactly right. The default policy:
+
+| Reason                       | Auto-retry?                          |
+| ---------------------------- | ------------------------------------ |
+| `noConnection`, `timeout`    | ✅ + re-armed automatically on reconnect |
+| `serverError` (5xx), `rateLimited` (429) | ✅                       |
+| `unauthorized` (401)         | ❌ — unless an `AuthRefresher` is configured |
+| `forbidden`, `notFound`, `validation`, `conflict`, `unknown` | ❌ — needs intervention |
+
+Swap the policy with `retryClassifier:` (e.g.
+`CallbackRetryClassifier((reason) => ...)`).
+
+**Reconnect recovery**: when the device comes back online, jobs that failed
+with `noConnection`/`timeout` are reset to pending with a zeroed retry
+counter and synced — the failure's cause is gone, so the budget restarts.
+Everything else stays failed until you call:
+
+```dart
+await OfflineSync.retryFailed();                       // re-arm everything
+await OfflineSync.retryFailed(onlyReasons: {FailureReason.serverError});
+```
+
+**401s and token refresh**: configure an `AuthRefresher` and the engine
+calls `refresh()` on any `unauthorized` failure. If it returns `true`, the
+same request retries once *without* consuming its retry budget (at most one
+refresh attempt per run — a persistently-401ing server fails cleanly).
+
+```dart
+class MyRefresher implements AuthRefresher {
+  @override
+  Future<bool> refresh() async => await myAuth.renewTokens();
+}
+```
+
+---
+
+## Payload formats: JSON, form, multipart
+
+`enqueue` takes an optional `format`:
+
+```dart
+// application/x-www-form-urlencoded
+await OfflineSync.enqueue(
+  method: HttpMethod.post,
+  endpoint: '/token',
+  format: SyncPayloadFormat.formUrlEncoded,
+  payload: {'grant_type': 'password', 'username': u, 'password': p},
+);
+
+// multipart/form-data with a file part
+await OfflineSync.enqueue(
+  method: HttpMethod.post,
+  endpoint: '/files/upload',
+  format: SyncPayloadFormat.multipart,
+  payload: {
+    'caption': 'Q3 report',                    // text field
+    'file': SyncFileRef(                       // file part
+      path: '/…/report.pdf',
+      sha256: digest,                          // optional integrity check
+    ),
+  },
+);
+```
+
+`SyncFileRef` persists only the **path** — bytes are streamed from disk at
+send time (no whole-file-in-RAM, no queue bloat). A missing file or SHA-256
+mismatch fails the job with `FailureReason.validation` (non-retryable).
 
 ---
 
@@ -411,28 +505,118 @@ one-at-a-time in FIFO order.
 
 ---
 
-## Web support
+## Security considerations
 
-`FileStorageProvider` uses `dart:io` and is not available on web. For web,
-implement `StorageProvider` against IndexedDB / `package:web` localStorage,
-or use `InMemoryStorageProvider` for ephemeral state.
+### Queued data is stored in plaintext
 
-Everything else (`HttpSyncClient`, `ConnectivityPlusMonitor`, the engine
-itself) works on web.
+Everything you pass to `enqueue` — the `payload` **and** the `headers` — is
+persisted verbatim to disk (Isar database or JSON file) until the job
+completes. A queued job can sit on disk for hours or days while the device
+is offline. Neither bundled storage provider encrypts at rest.
+
+Two consequences:
+
+**1. Don't bake auth tokens into jobs.** Avoid this:
+
+```dart
+// ❌ Token is written to disk and is probably expired by replay time anyway.
+await OfflineSync.enqueue(
+  method: HttpMethod.post,
+  endpoint: '/orders',
+  headers: {'authorization': 'Bearer $accessToken'},
+  payload: order.toJson(),
+);
+```
+
+Instead, inject credentials at **execute time**, when the request actually
+goes out:
+
+```dart
+// ✅ Token is read fresh on every attempt — never persisted, never stale.
+await OfflineSync.initialize(
+  apiClient: HttpSyncClient(
+    baseUrl: Uri.parse('https://api.example.com'),
+    defaultHeaders: {}, // static headers only
+  ),
+  ...
+);
+```
+
+For dynamic tokens, wrap the client:
+
+```dart
+class AuthedClient implements SyncApiClient {
+  AuthedClient(this._inner, this._tokenStore);
+  final SyncApiClient _inner;
+  final TokenStore _tokenStore;
+
+  @override
+  Future<SyncResponse> execute(SyncJob job) {
+    final token = _tokenStore.currentAccessToken;
+    return _inner.execute(job.copyWith(
+      headers: {...?job.headers, 'authorization': 'Bearer $token'},
+    ));
+  }
+}
+```
+
+Pair this with an `AuthRefresher` in `OfflineSyncConfig` so a 401 triggers
+a token refresh and a free retry.
+
+**2. Sensitive payloads need an encrypting provider.** If queued payloads
+contain regulated data (health, financial, PII under GDPR/HIPAA), implement
+`StorageProvider` over an encrypted store (e.g. SQLCipher via `sqflite_sqlcipher`,
+or encrypt the JSON blob with a key from `flutter_secure_storage` before
+handing it to `FileStorageProvider`-style persistence). The engine only
+sees the `StorageProvider` interface — encryption is invisible to it.
+
+### File uploads reference paths, not bytes
+
+`SyncFileRef` persists only the file *path*. The bytes are read at send
+time, which means the file must remain readable (and unchanged, if you use
+`sha256`) until the job completes. Don't queue uploads from temp
+directories the OS may purge.
 
 ---
 
-## Example app
+## Web support
 
-A runnable demo lives under `example/`. It exposes a network toggle, lets you
-queue jobs while offline, and watches them flush automatically when you turn
-the network back on. Try it:
+`IsarStorageProvider` and `FileStorageProvider` use `dart:io` and are not
+available on web (`IsarStorageProvider` resolves to a throwing stub via
+conditional export). Multipart file uploads also need the filesystem. For
+web, use `InMemoryStorageProvider` or implement `StorageProvider` against
+IndexedDB.
+
+Everything else (`HttpSyncClient` JSON/form, `ConnectivityPlusMonitor`, the
+engine itself) works on web.
+
+### Base-URL semantics
+
+`HttpSyncClient` joins `baseUrl` and endpoint by **concatenation**
+(Dio-style): base `https://host/api/v1` + endpoint `/users` →
+`https://host/api/v1/users`. Path prefixes in the base are always kept.
+Endpoints starting with `http(s)://` bypass the base entirely — handy for
+one-off requests to other hosts.
+
+---
+
+## Example app — SyncStore
+
+`example/` contains **SyncStore**, a production-style inventory management
+app that demonstrates every engine capability against real public APIs
+(Platzi Fake Store + postman-echo): offline CRUD with chained image
+uploads, a queue inspector with per-job controls, a live sync timeline,
+real login with `AuthRefresher` recovery, conflict-strategy and
+retry-classifier labs, and live engine re-configuration.
 
 ```bash
 cd example
 flutter pub get
-flutter run
+flutter run -d <device>
 ```
+
+See `example/README.md` for guided demo scenarios (offline creation,
+retry exhaustion → automatic recovery, 401 → token refresh, conflicts…).
 
 ---
 
@@ -473,4 +657,4 @@ test('queues while offline, flushes when online', () async {
 
 ## License
 
-See `LICENSE`.
+MIT — see [`LICENSE`](LICENSE). Copyright (c) 2026 Ravi Gajjar.
